@@ -37,6 +37,7 @@ class PreferencesManager(private val context: Context) {
         val AVC_BITRATE = intPreferencesKey("avc_bitrate")
         val USE_SCREEN_CAPTURE = booleanPreferencesKey("use_screen_capture")
         val IS_STREAMING = booleanPreferencesKey("is_streaming")
+        val PREVIEW_FILL_SCREEN = booleanPreferencesKey("preview_fill_screen")
         val HTTPS_RUNNING = booleanPreferencesKey("https_running")
     }
 
@@ -73,6 +74,12 @@ class PreferencesManager(private val context: Context) {
                 useHevc = preferences[PreferenceKeys.USE_HEVC] ?: false
             )
         }
+
+    val previewFillScreenFlow: Flow<Boolean> = preferencesFlow.map { it[PreferenceKeys.PREVIEW_FILL_SCREEN] ?: true }
+
+    suspend fun updatePreviewFillScreen(fillScreen: Boolean) {
+        dataStore.edit { it[PreferenceKeys.PREVIEW_FILL_SCREEN] = fillScreen }
+    }
 
     suspend fun updateHost(host: String) {
         dataStore.edit { preferences ->

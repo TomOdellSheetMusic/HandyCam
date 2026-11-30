@@ -1,5 +1,6 @@
 package com.example.handycam.presentation.cameracontrol
 
+import android.app.Activity
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.widget.NumberPicker
@@ -21,11 +22,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.safeDrawing
@@ -44,6 +46,10 @@ import androidx.compose.material.icons.filled.CenterFocusWeak
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Exposure
 import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -65,17 +71,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.delay
 import java.util.concurrent.TimeUnit
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 @Composable
@@ -95,6 +110,7 @@ fun CameraControlScreen(
     val whiteBalanceLocked by viewModel.whiteBalanceLocked.collectAsState()
     val zoomLocked by viewModel.zoomLocked.collectAsState()
     val gridEnabled by viewModel.gridEnabled.collectAsState()
+    val previewFillScreen by viewModel.previewFillScreen.collectAsState()
     val cameras by viewModel.availableCameras.collectAsState()
     val useAvc by viewModel.useAvc.collectAsState()
     val encoderWidth by viewModel.encoderWidth.collectAsState()
@@ -168,26 +184,38 @@ fun CameraControlScreen(
     }
 
     val density = LocalDensity.current
+    val view = LocalView.current
+    LocalConfiguration.current // Recompose when the display rotates.
+    val displayRotation = when (view.display?.rotation) {
+        android.view.Surface.ROTATION_90 -> 90
+        android.view.Surface.ROTATION_180 -> 180
+        android.view.Surface.ROTATION_270 -> 270
+        else -> 0
+    }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    DisposableEffect(view) {
+        val window = (view.context as Activity).window
+        val controller = WindowCompat.getInsetsController(window, view)
+        val previousBehavior = controller.systemBarsBehavior
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+            controller.systemBarsBehavior = previousBehavior
+            WindowCompat.setDecorFitsSystemWindows(window, true)
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         if (useAvc) {
-            BoxWithConstraints(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize().background(Color.Black).clipToBounds()) {
                 val density = LocalDensity.current
                 val containerWidth = constraints.maxWidth.toFloat()
                 val containerHeight = constraints.maxHeight.toFloat()
-                val configuration = LocalConfiguration.current
-                val view = LocalView.current
-                val displayRotation = remember(configuration, view) {
-                    when (view.display?.rotation) {
-                        android.view.Surface.ROTATION_90 -> 90
-                        android.view.Surface.ROTATION_180 -> 180
-                        android.view.Surface.ROTATION_270 -> 270
-                        else -> 0
-                    }
-                }
-                val (viewWidth, viewHeight) = PreviewGeometry.fit(
+                val (viewWidth, viewHeight) = PreviewGeometry.calculate(
                     containerWidth, containerHeight, encoderWidth, encoderHeight,
-                    sensorOrientation, displayRotation, frontFacing
+                    sensorOrientation, displayRotation, frontFacing, previewFillScreen
                 )
 
                 AndroidView(
@@ -218,7 +246,7 @@ fun CameraControlScreen(
                     },
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .size(
+                        .requiredSize(
                             with(density) { viewWidth.toDp() },
                             with(density) { viewHeight.toDp() }
                         ),
@@ -238,6 +266,7 @@ fun CameraControlScreen(
                     }
                 },
                 update = { previewView ->
+                    previewView.scaleType = if (previewFillScreen) PreviewView.ScaleType.FILL_CENTER else PreviewView.ScaleType.FIT_CENTER
                     if (!useAvc) {
                         previewProviderToken = viewModel.setPreviewSurfaceProvider(previewView.surfaceProvider)
                     }
@@ -260,7 +289,7 @@ fun CameraControlScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(Unit) {
+                .pointerInput(previewFillScreen, useAvc, encoderWidth, encoderHeight, sensorOrientation, displayRotation, frontFacing, autoFocus, autoExposure, zoomLockedUi, avcExposureMin, avcExposureMax) {
                     awaitPointerEventScope {
                         var lastSpan = 0f
                         while (true) {
@@ -315,10 +344,14 @@ fun CameraControlScreen(
                                         if (!isDragging) {
                                             if (autoFocus) {
                                                 if (useAvc) {
-                                                    viewModel.tapToFocus(
-                                                        change.position.x / size.width.toFloat().coerceAtLeast(1f),
-                                                        change.position.y / size.height.toFloat().coerceAtLeast(1f)
+                                                    val (previewWidth, previewHeight) = PreviewGeometry.calculate(
+                                                        size.width.toFloat(), size.height.toFloat(), encoderWidth, encoderHeight,
+                                                        sensorOrientation, displayRotation, frontFacing, previewFillScreen
                                                     )
+                                                    val normalizedX = (change.position.x + (previewWidth - size.width) / 2f) / previewWidth.coerceAtLeast(1f)
+                                                    val normalizedY = (change.position.y + (previewHeight - size.height) / 2f) / previewHeight.coerceAtLeast(1f)
+                                                    if (normalizedX !in 0f..1f || normalizedY !in 0f..1f) continue
+                                                    viewModel.tapToFocus(normalizedX, normalizedY)
                                                 } else {
                                                     val previewView = previewViewRef ?: return@awaitPointerEventScope
                                                     val point = previewView.meteringPointFactory.createPoint(change.position.x, change.position.y)
@@ -363,7 +396,6 @@ fun CameraControlScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                .statusBarsPadding()
                 .padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -371,64 +403,116 @@ fun CameraControlScreen(
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
             }
 
-            Spacer(Modifier.weight(1f))
+            val toolbarScrollState = rememberScrollState()
+            val hasMoreAtStart = toolbarScrollState.value > 0
+            val hasMoreAtEnd = toolbarScrollState.value < toolbarScrollState.maxValue
 
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = { cameraWheelOpen = !cameraWheelOpen }) {
-                    Icon(Icons.Filled.CameraAlt, contentDescription = "Switch camera", tint = Color.White)
-                }
-
-                IconButton(onClick = { viewModel.toggleTorch() }) {
-                    Icon(
-                        imageVector = if (torchEnabled) Icons.Filled.FlashOn else Icons.Filled.FlashOff,
-                        contentDescription = "Toggle torch",
-                        tint = if (torchEnabled) Color.White else Color(0xFFFF5A5A)
-                    )
-                }
-
-                IconButton(onClick = { viewModel.setGridEnabled(!gridEnabled) }) {
-                    Icon(
-                        imageVector = Icons.Filled.GridOn,
-                        contentDescription = if (gridEnabled) "Disable grid" else "Enable grid",
-                        tint = if (gridEnabled) Color.White else Color(0xFFFF5A5A)
-                    )
-                }
-
-                IconButton(onClick = { showEvLabel = true; viewModel.setAutoExposure(!autoExposure) }) {
-                    Icon(
-                        imageVector = Icons.Filled.Exposure,
-                        contentDescription = if (exposureLockedUi) "Exposure locked" else "Exposure unlocked",
-                        tint = if (exposureLockedUi) Color(0xFFFF5A5A) else Color.White
-                    )
-                }
-
-                IconButton(onClick = { showZoomLabel = true; viewModel.setZoomLocked(!zoomLockedUi) }) {
-                    Icon(
-                        imageVector = Icons.Filled.ZoomIn,
-                        contentDescription = if (zoomLockedUi) "Zoom locked" else "Zoom unlocked",
-                        tint = if (zoomLockedUi) Color(0xFFFF5A5A) else Color.White
-                    )
-                }
-
-                if (useAvc) {
-                    IconButton(onClick = { viewModel.setAutoFocus(!autoFocus) }) {
+            Box(modifier = Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            drawContent()
+                            val fadeWidth = 20.dp.toPx().coerceAtMost(size.width / 2f)
+                            val fadeLeft = if (layoutDirection == LayoutDirection.Ltr) hasMoreAtStart else hasMoreAtEnd
+                            val fadeRight = if (layoutDirection == LayoutDirection.Ltr) hasMoreAtEnd else hasMoreAtStart
+                            if (fadeLeft) {
+                                drawRect(
+                                    brush = Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), endX = fadeWidth),
+                                    size = androidx.compose.ui.geometry.Size(fadeWidth, size.height),
+                                    blendMode = BlendMode.DstIn
+                                )
+                            }
+                            if (fadeRight) {
+                                drawRect(
+                                    brush = Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = size.width - fadeWidth, endX = size.width),
+                                    topLeft = Offset(size.width - fadeWidth, 0f),
+                                    size = androidx.compose.ui.geometry.Size(fadeWidth, size.height),
+                                    blendMode = BlendMode.DstIn
+                                )
+                            }
+                        }
+                        .horizontalScroll(toolbarScrollState),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { viewModel.setPreviewFillScreen(!previewFillScreen) }) {
                         Icon(
-                            imageVector = if (focusLockedUi) Icons.Filled.CenterFocusWeak else Icons.Filled.CenterFocusStrong,
-                            contentDescription = if (focusLockedUi) "Focus locked" else "Focus unlocked",
-                            tint = if (focusLockedUi) Color(0xFFFF5A5A) else Color.White
+                            imageVector = if (previewFillScreen) Icons.Filled.Fullscreen else Icons.Filled.FullscreenExit,
+                            contentDescription = if (previewFillScreen) "Preview fills screen; switch to fit" else "Preview fits screen; switch to fill",
+                            tint = Color.White
+                        )
+                    }
+
+                    IconButton(onClick = { cameraWheelOpen = !cameraWheelOpen }) {
+                        Icon(Icons.Filled.CameraAlt, contentDescription = "Switch camera", tint = Color.White)
+                    }
+
+                    IconButton(onClick = { viewModel.toggleTorch() }) {
+                        Icon(
+                            imageVector = if (torchEnabled) Icons.Filled.FlashOn else Icons.Filled.FlashOff,
+                            contentDescription = "Toggle torch",
+                            tint = if (torchEnabled) Color.White else Color(0xFFFF5A5A)
+                        )
+                    }
+
+                    IconButton(onClick = { viewModel.setGridEnabled(!gridEnabled) }) {
+                        Icon(
+                            imageVector = Icons.Filled.GridOn,
+                            contentDescription = if (gridEnabled) "Disable grid" else "Enable grid",
+                            tint = if (gridEnabled) Color.White else Color(0xFFFF5A5A)
+                        )
+                    }
+
+                    IconButton(onClick = { showEvLabel = true; viewModel.setAutoExposure(!autoExposure) }) {
+                        Icon(
+                            imageVector = Icons.Filled.Exposure,
+                            contentDescription = if (exposureLockedUi) "Exposure locked" else "Exposure unlocked",
+                            tint = if (exposureLockedUi) Color(0xFFFF5A5A) else Color.White
+                        )
+                    }
+
+                    IconButton(onClick = { showZoomLabel = true; viewModel.setZoomLocked(!zoomLockedUi) }) {
+                        Icon(
+                            imageVector = Icons.Filled.ZoomIn,
+                            contentDescription = if (zoomLockedUi) "Zoom locked" else "Zoom unlocked",
+                            tint = if (zoomLockedUi) Color(0xFFFF5A5A) else Color.White
+                        )
+                    }
+
+                    if (useAvc) {
+                        IconButton(onClick = { viewModel.setAutoFocus(!autoFocus) }) {
+                            Icon(
+                                imageVector = if (focusLockedUi) Icons.Filled.CenterFocusWeak else Icons.Filled.CenterFocusStrong,
+                                contentDescription = if (focusLockedUi) "Focus locked" else "Focus unlocked",
+                                tint = if (focusLockedUi) Color(0xFFFF5A5A) else Color.White
+                            )
+                        }
+                    }
+
+                    IconButton(onClick = { viewModel.setWhiteBalanceLocked(!wbLockedUi) }) {
+                        Icon(
+                            imageVector = Icons.Filled.ColorLens,
+                            contentDescription = if (wbLockedUi) "White balance locked" else "White balance unlocked",
+                            tint = if (wbLockedUi) Color(0xFFFF5A5A) else Color.White
                         )
                     }
                 }
-
-                IconButton(onClick = { viewModel.setWhiteBalanceLocked(!wbLockedUi) }) {
+                if (hasMoreAtStart) {
                     Icon(
-                        imageVector = Icons.Filled.ColorLens,
-                        contentDescription = if (wbLockedUi) "White balance locked" else "White balance unlocked",
-                        tint = if (wbLockedUi) Color(0xFFFF5A5A) else Color.White
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.align(Alignment.CenterStart).width(16.dp)
+                    )
+                }
+                if (hasMoreAtEnd) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.align(Alignment.CenterEnd).width(16.dp)
                     )
                 }
             }
@@ -440,6 +524,7 @@ fun CameraControlScreen(
                 shape = RoundedCornerShape(20.dp),
                 modifier = Modifier
                     .align(Alignment.TopEnd)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
                     .padding(top = 72.dp, end = 12.dp)
             ) {
                 WheelPickerPanel(

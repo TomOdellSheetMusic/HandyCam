@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.handycam.StreamService
 import com.example.handycam.StreamActions
 import com.example.handycam.data.model.CameraInfo
+import com.example.handycam.data.preferences.PreferencesManager
 import com.example.handycam.data.repository.CameraRepository
 import com.example.handycam.service.CameraStateHolder
 import com.example.handycam.service.StreamStateHolder
@@ -23,6 +24,7 @@ class CameraControlViewModel @Inject constructor(
     val streamStateHolder: StreamStateHolder,
     val cameraStateHolder: CameraStateHolder,
     private val cameraRepository: CameraRepository,
+    private val preferences: PreferencesManager,
 ) : ViewModel() {
 
     @Volatile
@@ -42,6 +44,8 @@ class CameraControlViewModel @Inject constructor(
     val shutterLocked: StateFlow<Boolean> = streamStateHolder.shutterLocked
     val zoomLocked: StateFlow<Boolean> = streamStateHolder.zoomLocked
     val gridEnabled: StateFlow<Boolean> = streamStateHolder.gridEnabled
+    val previewFillScreen: StateFlow<Boolean> = preferences.previewFillScreenFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
     val useAvc: StateFlow<Boolean> = streamStateHolder.useAvc
     val encoderWidth: StateFlow<Int> = cameraStateHolder.encoderWidth
     val encoderHeight: StateFlow<Int> = cameraStateHolder.encoderHeight
@@ -123,6 +127,10 @@ class CameraControlViewModel @Inject constructor(
 
     fun setGridEnabled(enabled: Boolean) {
         streamStateHolder.setGridEnabled(enabled)
+    }
+
+    fun setPreviewFillScreen(fillScreen: Boolean) {
+        viewModelScope.launch { preferences.updatePreviewFillScreen(fillScreen) }
     }
 
     fun tapToFocus(meteringAction: androidx.camera.core.FocusMeteringAction) {
