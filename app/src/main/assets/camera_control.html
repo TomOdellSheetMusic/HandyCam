@@ -59,6 +59,27 @@
         }
         header > div { grid-column: 2; text-align: center; }
         header #themeBtn { grid-column: 3; justify-self: end; }
+        .stream-summary {
+            grid-column: 1 / -1;
+            display: grid;
+            grid-template-columns: minmax(0, 180px) auto;
+            justify-content: center;
+            align-items: center;
+            gap: 8px 16px;
+            width: 100%;
+            max-width: 430px;
+            margin: 0 auto;
+            padding: 10px 12px;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            background: var(--surface);
+        }
+        .summary-item { min-width: 0; font-size: 0.8rem; line-height: 1.4; }
+        .summary-label { display: block; color: var(--muted); }
+        .summary-value { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+        .summary-status { min-width: 0; }
+        .summary-status .status-badge { max-width: 100%; }
+        #statusText { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
         @media (max-width: 420px) {
             header { grid-template-columns: 1fr; justify-items: center; }
@@ -88,7 +109,8 @@
 
         .focus-buttons { display: flex; gap: 8px; }
         .focus-buttons button { flex: 1; min-width: 0; padding: 10px 6px; white-space: nowrap; }
-        #previewNote { min-height: 2.8em; }
+        #previewNote { min-height: 4.2em; }
+        #focusNote, #exposureNote { min-height: 5.6em; }
         .preview-frame { position: relative; width: min(100%, 320px); aspect-ratio: 16 / 9; margin-top: 12px; background: #101318; border-radius: 8px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
         .preview-frame img { max-width: 100%; max-height: 100%; cursor: crosshair; }
         .focus-marker { position: absolute; width: 32px; height: 32px; border: 2px solid var(--accent); border-radius: 50%; transform: translate(-50%, -50%); pointer-events: none; }
@@ -124,16 +146,6 @@
         .status-badge.active .dot  { background: #28a745; }
         .status-badge.inactive { background: var(--error-bg); border-color: var(--error-border); color: var(--error-text); }
         .status-badge.inactive .dot { background: #dc3545; }
-
-        .info-grid {
-            display: grid;
-            grid-template-columns: auto 1fr;
-            gap: 6px 16px;
-            font-size: 0.875rem;
-        }
-
-        .info-grid .key { color: var(--muted); }
-        .info-grid .val { font-weight: 500; }
 
         button {
             display: block;
@@ -247,7 +259,7 @@
             margin-top: 4px;
         }
         #torchNote, #codecNote {
-            display: none;
+            visibility: hidden;
         }
         button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     </style>
@@ -260,28 +272,19 @@
             <p>Camera Control</p>
         </div>
         <button type="button" class="btn-secondary" id="themeBtn" onclick="toggleTheme()">Light mode</button>
+        <section class="stream-summary" aria-label="Stream status and information">
+            <div class="summary-status">
+                <div id="status" class="status-badge inactive" role="status">
+                    <span class="dot"></span>
+                    <span id="statusText">Checking...</span>
+                </div>
+            </div>
+            <div class="summary-item"><span class="summary-label">Port</span><span class="summary-value" id="port">-</span></div>
+        </section>
     </header>
 
     <div id="message" class="message"></div>
     <main class="container">
-        <div class="card">
-            <div class="card-title">Status</div>
-            <div id="status" class="status-badge inactive">
-                <span class="dot"></span>
-                <span id="statusText">Checking...</span>
-            </div>
-        </div>
-
-        <div class="card" id="info" style="display:none;">
-            <div class="card-title">Stream Info</div>
-            <div class="info-grid">
-                <span class="key">Port</span>       <span class="val" id="port">-</span>
-                <span class="key">Source</span>     <span class="val" id="camera">-</span>
-                <span class="key">Resolution</span> <span class="val" id="resolution">-</span>
-                <span class="key">FPS</span>        <span class="val" id="fps">-</span>
-                <span class="key" id="jpegQualityLabel">JPEG Quality</span> <span class="val" id="jpegQuality">-</span>
-            </div>
-        </div>
 
         <div class="card">
             <div class="card-title">Stream</div>
@@ -353,12 +356,12 @@
                 <span class="val-label" id="exposureValue">0 EV</span>
             </div>
             <div id="exposureNote">Exposure compensation changes the camera's brightness target. In low light, the camera may already be at its exposure limit.</div>
-            <button class="toggle-btn" id="exposureLockBtn" onclick="toggleExposureLock()" hidden>Lock exposure</button>
+            <button class="toggle-btn" id="exposureLockBtn" onclick="toggleExposureLock()" style="visibility:hidden" disabled>Lock exposure</button>
         </div>
 
         <div class="card" id="previewCard">
             <div class="card-title">Preview</div>
-            <button class="toggle-btn" id="previewBtn" onclick="togglePreview()" aria-pressed="false" disabled>Show preview</button>
+            <button class="toggle-btn" id="previewBtn" onclick="togglePreview()" aria-pressed="false" disabled>Preview: Hidden</button>
             <div id="previewNote">Start a camera stream to view the preview.</div>
             <div class="preview-frame">
                 <img id="previewImage" alt="Live camera preview" onclick="focusPreview(event)" hidden>
@@ -441,7 +444,7 @@
         let screenSource = false;
 
         function updateCodecButtons(codec) {
-            document.getElementById('codecNote').style.display = streaming ? 'block' : 'none';
+            document.getElementById('codecNote').style.visibility = streaming ? 'visible' : 'hidden';
             document.querySelectorAll('#codecButtons button').forEach(button => {
                 if (codec !== undefined) {
                     const selected = button.dataset.codec === codec;
@@ -477,18 +480,18 @@
                 streaming = data.streaming === true;
                 updateCodecButtons();
                 if (streaming) {
-                    text.textContent = 'Streaming on port ' + data.port;
+                    text.textContent = 'Streaming';
                     badge.className = 'status-badge active';
                     try { document.getElementById('torchBtn').disabled = false; } catch (_) {}
-                    try { document.getElementById('torchNote').style.display = 'none'; } catch (_) {}
+                    try { document.getElementById('torchNote').style.visibility = 'hidden'; } catch (_) {}
                 } else {
                     text.textContent = 'Not streaming';
                     badge.className = 'status-badge inactive';
                     try { document.getElementById('torchBtn').disabled = true; } catch (_) {}
-                    try { document.getElementById('torchNote').style.display = 'block'; } catch (_) {}
+                    try { document.getElementById('torchNote').style.visibility = 'visible'; } catch (_) {}
                 }
             } catch (e) {
-                document.getElementById('statusText').textContent = 'Server disconnected ? reconnecting';
+                document.getElementById('statusText').textContent = 'Server disconnected - reconnecting';
                 document.getElementById('status').className = 'status-badge inactive';
             }
         }
@@ -508,32 +511,17 @@
                 document.getElementById('zoomCard').hidden = screenSource;
                 document.getElementById('torchControls').hidden = screenSource;
                 document.getElementById('resolutionCard').hidden = screenSource;
-                document.getElementById('jpegQualityLabel').hidden = data.useAvc === true;
-                document.getElementById('jpegQuality').hidden = data.useAvc === true;
                 const screenIndicator = document.getElementById('screenSource');
                 screenIndicator.hidden = !screenSource;
                 screenIndicator.textContent = streaming ? 'Screen capture is active.' : 'Screen selected · Start screen capture from the app.';
 
-                // Streaming state
-                if (data.streaming) {
-                    document.getElementById('info').style.display = 'block';
-                } else {
-                    document.getElementById('info').style.display = 'none';
-                }
-
                 // Text fields
                 document.getElementById('port').textContent = data.port;
-                document.getElementById('camera').textContent = screenSource ? 'Screen' : data.camera;
-                document.getElementById('resolution').textContent =
-                    `${data.width}x${data.height}`;
                 if (!screenSource && !editingSettings.has('resolution')) {
                     document.getElementById('resolutionWidth').value = data.width;
                     document.getElementById('resolutionHeight').value = data.height;
                     updateResolutionSelection(data.width, data.height);
                 }
-                document.getElementById('fps').textContent = data.fps;
-                document.getElementById('jpegQuality').textContent =
-                    `${data.jpegQuality}%`;
 
                 // Sliders
                 const fpsSlider = document.getElementById('fpsSlider');
@@ -628,9 +616,9 @@
                 const locked = data.useAvc && data.autoExposure === false;
                 slider.disabled = !data.streaming || unsupported || locked;
                 const exposureLockBtn = document.getElementById('exposureLockBtn');
-                exposureLockBtn.hidden = !data.useAvc || !data.streaming;
+                exposureLockBtn.style.visibility = data.useAvc && data.streaming ? 'visible' : 'hidden';
                 exposureLockBtn.textContent = locked ? 'Unlock exposure' : 'Lock exposure';
-                exposureLockBtn.disabled = exposureLockRequestInFlight;
+                exposureLockBtn.disabled = !data.useAvc || !data.streaming || exposureLockRequestInFlight;
                 autoExposureEnabled = data.autoExposure !== false;
                 document.getElementById('exposureNote').textContent = !data.streaming ?
                     'Start camera streaming to adjust exposure.' : unsupported ?
@@ -855,7 +843,7 @@
             previewStartedAt = Date.now();
             const generation = ++previewGeneration;
             const button = document.getElementById('previewBtn');
-            button.textContent = 'Hide preview';
+            button.textContent = 'Preview: Shown';
             button.setAttribute('aria-pressed', 'true');
             document.getElementById('previewImage').hidden = false;
             pollPreview(generation);
@@ -867,7 +855,7 @@
             if (previewAbort) previewAbort.abort();
             fetch('/api/camera/preview/stop?client=' + previewClient, { method: 'POST', keepalive: true }).catch(() => {});
             const button = document.getElementById('previewBtn');
-            button.textContent = 'Show preview';
+            button.textContent = 'Preview: Hidden';
             button.setAttribute('aria-pressed', 'false');
             const image = document.getElementById('previewImage');
             image.hidden = true;
