@@ -5,6 +5,7 @@ internal object StreamActions {
     const val STOP = "com.example.handycam.ACTION_STOP"
     const val SET_CAMERA = "com.example.handycam.ACTION_SET_CAMERA"
     const val SET_PREVIEW_SURFACE = "com.example.handycam.ACTION_SET_PREVIEW_SURFACE"
+    const val SET_FOCUS_LOCK = "com.example.handycam.ACTION_SET_FOCUS_LOCK"
     const val SET_FOCUS_POINT = "com.example.handycam.ACTION_SET_FOCUS_POINT"
 }
 

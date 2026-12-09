@@ -75,12 +75,51 @@ class StreamStateHolder @Inject constructor() {
     private val _useScreenCapture = MutableStateFlow(false)
     val useScreenCapture: StateFlow<Boolean> = _useScreenCapture.asStateFlow()
 
+    // A short polling lease avoids retaining frames when no browser is viewing the preview.
+    private val previewLeases = mutableMapOf<String, Long>()
+    @Volatile private var previewJpeg: ByteArray? = null
+    @Volatile var previewWidth = 0
+        private set
+    @Volatile var previewHeight = 0
+        private set
+
+    @Synchronized fun previewRequested(): Boolean {
+        val now = android.os.SystemClock.elapsedRealtime()
+        previewLeases.entries.removeAll { it.value <= now }
+        return previewLeases.isNotEmpty()
+    }
+
+    @Synchronized fun requestPreview(client: String): ByteArray? {
+        previewLeases[client] = android.os.SystemClock.elapsedRealtime() + 3000
+        return previewJpeg
+    }
+
+    @Synchronized fun stopPreview(client: String) {
+        previewLeases.remove(client)
+        if (!previewRequested()) previewJpeg = null
+    }
+
+    fun offerPreviewJpeg(frame: ByteArray, width: Int, height: Int) {
+        if (previewRequested()) {
+            previewWidth = width
+            previewHeight = height
+            previewJpeg = frame
+        } else if (previewJpeg != null) previewJpeg = null
+    }
+
+    @Synchronized fun clearPreview() {
+        previewLeases.clear(); previewJpeg = null; previewWidth = 0; previewHeight = 0
+    }
+
     // Camera controls (observed by StreamService to apply live changes)
     private val _torchEnabled = MutableStateFlow(false)
     val torchEnabled: StateFlow<Boolean> = _torchEnabled.asStateFlow()
 
     private val _autoFocus = MutableStateFlow(true)
     val autoFocus: StateFlow<Boolean> = _autoFocus.asStateFlow()
+
+    private val _focusLocked = MutableStateFlow(false)
+    val focusLocked: StateFlow<Boolean> = _focusLocked.asStateFlow()
 
     private val _exposure = MutableStateFlow(0)
     val exposure: StateFlow<Int> = _exposure.asStateFlow()
@@ -133,7 +172,11 @@ class StreamStateHolder @Inject constructor() {
     fun setAvcBitrate(value: Int) { _avcBitrate.value = value }
     fun setUseScreenCapture(value: Boolean) { _useScreenCapture.value = value }
     fun setTorchEnabled(value: Boolean) { _torchEnabled.value = value }
-    fun setAutoFocus(value: Boolean) { _autoFocus.value = value }
+    fun setAutoFocus(value: Boolean) {
+        if (!value) _focusLocked.value = false
+        _autoFocus.value = value
+    }
+    fun setFocusLocked(value: Boolean) { _focusLocked.value = value }
     fun setExposure(value: Int) { _exposure.value = value }
     fun setFocus(value: Int) { _focus.value = value.coerceIn(0, 100) }
     fun setZoom(value: Float) { _zoom.value = value.coerceIn(0f, 1f) }

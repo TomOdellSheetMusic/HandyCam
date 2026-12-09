@@ -248,6 +248,12 @@ class KtorHttpServerService : LifecycleService() {
                     zoomLocked = (streamStateHolder.zoomLocked.value),
                     torchEnabled = (streamStateHolder.torchEnabled.value),
                     autoFocus = (streamStateHolder.autoFocus.value),
+                    focus = streamStateHolder.focus.value,
+                    focusLocked = streamStateHolder.focusLocked.value,
+                    focusLockSupported = streamStateHolder.useAvc.value &&
+                        (chars?.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)?.contains(android.hardware.camera2.CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO) == true),
+                    manualFocusSupported = streamStateHolder.useAvc.value &&
+                        (chars?.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f) > 0f,
                     autoExposure = (streamStateHolder.autoExposure.value),
                     exposure = (streamStateHolder.exposure.value),
                     exposureMin = exposureRange?.lower ?: 0,
@@ -256,6 +262,26 @@ class KtorHttpServerService : LifecycleService() {
                     avcBitrate = (streamStateHolder.avcBitrate.value)
                 )
                 call.respond(status)
+            }
+
+            get("/api/camera/preview") {
+                call.response.headers.append(HttpHeaders.CacheControl, "no-store")
+                if (!streamStateHolder.isStreaming.value || streamStateHolder.useScreenCapture.value) {
+                    streamStateHolder.clearPreview()
+                    call.respond(HttpStatusCode.NoContent)
+                    return@get
+                }
+                val client = call.request.queryParameters["client"]?.takeIf { it.length in 1..64 && it.all { c -> c.isLetterOrDigit() || c == '-' } }
+                    ?: return@get call.respond(HttpStatusCode.BadRequest)
+                val frame = streamStateHolder.requestPreview(client)
+                if (frame == null) call.respond(HttpStatusCode.NoContent)
+                else call.respondBytes(frame, ContentType.Image.JPEG)
+            }
+
+            post("/api/camera/preview/stop") {
+                val client = call.request.queryParameters["client"]?.takeIf { it.length in 1..64 }
+                if (client != null) streamStateHolder.stopPreview(client)
+                call.respond(HttpStatusCode.NoContent)
             }
 
             get("/api/camera/list") {
@@ -545,6 +571,71 @@ class KtorHttpServerService : LifecycleService() {
                     call.respond(ApiResponse(true, "Auto focus ${if (enabled) "enabled" else "disabled"}"))
                 } catch (e: Exception) {
                     call.respond(HttpStatusCode.BadRequest, ApiResponse(false, "Failed to set auto focus: ${e.message}"))
+                }
+            }
+
+            post("/api/settings/focus-point") {
+                try {
+                    val params = call.receive<Map<String, Float>>()
+                    val x = params["x"] ?: throw IllegalArgumentException("Missing x")
+                    val y = params["y"] ?: throw IllegalArgumentException("Missing y")
+                    val width = streamStateHolder.previewWidth
+                    val height = streamStateHolder.previewHeight
+                    val control = cameraStateHolder.cameraControl
+                    if (!x.isFinite() || !y.isFinite() || x !in 0f..1f || y !in 0f..1f ||
+                        !streamStateHolder.isStreaming.value || streamStateHolder.useScreenCapture.value ||
+                        !streamStateHolder.autoFocus.value || streamStateHolder.focusLocked.value ||
+                        width <= 0 || height <= 0 || (!streamStateHolder.useAvc.value && control == null)) {
+                        call.respond(HttpStatusCode.Conflict, ApiResponse(false, "Tap to focus is unavailable"))
+                        return@post
+                    }
+                    if (streamStateHolder.useAvc.value) {
+                        val manager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
+                        val selection = streamStateHolder.camera.value
+                        val logicalId = PhysicalLens.parse(selection)?.first ?: manager.cameraIdList.firstOrNull { id ->
+                            id == selection || (selection == "back" && manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK) ||
+                                (selection == "front" && manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT)
+                        }?.let { VirtualLens.resolve(manager, it).cameraId }
+                        val chars = logicalId?.let { manager.getCameraCharacteristics(it) }
+                        if ((chars?.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0) <= 0 ||
+                            chars?.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)?.contains(android.hardware.camera2.CaptureRequest.CONTROL_AF_MODE_AUTO) != true) {
+                            call.respond(HttpStatusCode.Conflict, ApiResponse(false, "This camera does not support selecting a focus point"))
+                            return@post
+                        }
+                        startService(Intent(this@KtorHttpServerService, StreamService::class.java).apply {
+                            action = StreamActions.SET_FOCUS_POINT
+                            putExtra("x", x)
+                            putExtra("y", y)
+                        })
+                    } else {
+                        val point = androidx.camera.core.SurfaceOrientedMeteringPointFactory(width.toFloat(), height.toFloat())
+                            .createPoint(x * width, y * height)
+                        val action = androidx.camera.core.FocusMeteringAction.Builder(point, androidx.camera.core.FocusMeteringAction.FLAG_AF)
+                            .setAutoCancelDuration(3, java.util.concurrent.TimeUnit.SECONDS).build()
+                        control!!.startFocusAndMetering(action)
+                    }
+                    call.respond(ApiResponse(true, "Focus requested"))
+                } catch (e: Exception) {
+                    call.respond(HttpStatusCode.BadRequest, ApiResponse(false, "Failed to focus: ${e.message}"))
+                }
+            }
+
+            post("/api/settings/focus-lock") {
+                try {
+                    val enabled = call.receive<Map<String, Boolean>>()["enabled"]
+                        ?: throw IllegalArgumentException("Missing enabled")
+                    if (!streamStateHolder.isStreaming.value || streamStateHolder.useScreenCapture.value ||
+                        !streamStateHolder.useAvc.value || !streamStateHolder.autoFocus.value) {
+                        call.respond(HttpStatusCode.Conflict, ApiResponse(false, "Focus lock requires an active camera stream with auto focus"))
+                        return@post
+                    }
+                    startService(Intent(this@KtorHttpServerService, StreamService::class.java).apply {
+                        action = StreamActions.SET_FOCUS_LOCK
+                        putExtra("enabled", enabled)
+                    })
+                    call.respond(ApiResponse(true, if (enabled) "Focus lock requested" else "Focus unlock requested"))
+                } catch (e: Exception) {
+                    call.respond(HttpStatusCode.BadRequest, ApiResponse(false, "Failed to change focus lock: ${e.message}"))
                 }
             }
 

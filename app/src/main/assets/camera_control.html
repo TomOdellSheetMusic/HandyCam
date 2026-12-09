@@ -86,6 +86,14 @@
             padding: 16px;
         }
 
+        .focus-buttons { display: flex; gap: 8px; }
+        .focus-buttons button { flex: 1; min-width: 0; padding: 10px 6px; white-space: nowrap; }
+        #previewNote { min-height: 2.8em; }
+        .preview-frame { position: relative; width: min(100%, 320px); aspect-ratio: 16 / 9; margin-top: 12px; background: #101318; border-radius: 8px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+        .preview-frame img { max-width: 100%; max-height: 100%; cursor: crosshair; }
+        .focus-marker { position: absolute; width: 32px; height: 32px; border: 2px solid var(--accent); border-radius: 50%; transform: translate(-50%, -50%); pointer-events: none; }
+        .preview-frame [hidden] { display: none; }
+
         .card-title {
             font-size: 0.75rem;
             font-weight: 600;
@@ -348,6 +356,30 @@
             <button class="toggle-btn" id="exposureLockBtn" onclick="toggleExposureLock()" hidden>Lock exposure</button>
         </div>
 
+        <div class="card" id="previewCard">
+            <div class="card-title">Preview</div>
+            <button class="toggle-btn" id="previewBtn" onclick="togglePreview()" aria-pressed="false" disabled>Show preview</button>
+            <div id="previewNote">Start a camera stream to view the preview.</div>
+            <div class="preview-frame">
+                <img id="previewImage" alt="Live camera preview" onclick="focusPreview(event)" hidden>
+                <span class="focus-marker" id="focusMarker" hidden></span>
+            </div>
+        </div>
+
+        <div class="card" id="focusCard">
+            <div class="card-title">Focus</div>
+            <div class="focus-buttons">
+            <button class="toggle-btn" id="focusModeBtn" onclick="toggleFocusMode()" disabled>Auto focus</button>
+            <button class="toggle-btn" id="focusLockBtn" onclick="toggleFocusLock()" disabled>Lock focus</button>
+            </div>
+            <div class="control-row">
+                <label for="focusSlider">Near</label>
+                <input type="range" id="focusSlider" min="0" max="100" value="100" oninput="setFocus(this.value)" onchange="editingSettings.delete('focus')" disabled>
+                <span class="val-label">Far</span>
+            </div>
+            <div id="focusNote">Start camera streaming to adjust focus.</div>
+        </div>
+
         <div class="card" id="zoomCard">
             <div class="card-title">Zoom</div>
             <div>Zoom ratio is relative to the selected camera.</div>
@@ -558,6 +590,36 @@
                     jpegCard.style.display = '';
                 }
 
+                const previewAvailable = data.streaming && !data.useScreenCapture;
+                document.getElementById('previewBtn').disabled = !previewAvailable;
+                if (!previewAvailable && previewEnabled) stopPreview();
+                document.getElementById('previewNote').textContent = !previewAvailable ?
+                    'Start a camera stream to view the preview.' :
+                    previewEnabled && !previewUrl && Date.now() - previewStartedAt > 8000 ?
+                    'Waiting for preview frames; this device may not support decoding this stream.' :
+                    'Click the preview to focus when auto focus is on and focus is unlocked.';
+                autoFocusEnabled = data.autoFocus;
+                const focusAvailable = data.streaming && !data.useScreenCapture && data.manualFocusSupported;
+                const focusModeBtn = document.getElementById('focusModeBtn');
+                focusModeBtn.disabled = !focusAvailable || focusModeRequestInFlight;
+                focusModeBtn.textContent = autoFocusEnabled ? 'Auto focus' : 'Manual focus';
+                focusModeBtn.classList.toggle('active', autoFocusEnabled);
+                focusModeBtn.setAttribute('aria-pressed', String(autoFocusEnabled));
+                focusLocked = data.focusLocked;
+                const focusLockBtn = document.getElementById('focusLockBtn');
+                focusLockBtn.disabled = !data.streaming || data.useScreenCapture || !data.focusLockSupported || !autoFocusEnabled || focusLockRequestInFlight;
+                focusLockBtn.textContent = focusLocked ? 'Unlock focus' : 'Lock focus';
+                focusLockBtn.classList.toggle('active', focusLocked);
+                focusLockBtn.setAttribute('aria-pressed', String(focusLocked));
+                const focusSlider = document.getElementById('focusSlider');
+                focusSlider.disabled = !focusAvailable || autoFocusEnabled;
+                if (!editingSettings.has('focus') && !focusRequestInFlight && pendingFocus === null) focusSlider.value = 100 - data.focus;
+                document.getElementById('focusNote').textContent = !data.streaming ? 'Start camera streaming to adjust focus.' :
+                    !focusAvailable ? (data.useAvc ? 'Manual focus is unavailable for this camera.' : 'Manual focus and focus lock are unavailable in MJPEG.') :
+                    !autoFocusEnabled ? 'Manual focus disables autofocus and focus lock. Adjust the lens from near to far.' :
+                    focusLocked ? 'Focus is locked. Unlock it before clicking the preview to focus.' :
+                    'Switch to manual focus to adjust the lens. Locking focus pauses autofocus.';
+
                 const slider = document.getElementById('exposureSlider');
                 exposureStep = data.exposureStep || 0;
                 slider.min = data.exposureMin ?? 0;
@@ -753,6 +815,147 @@
 
         function applyJpeg() {
             return applySetting('/api/settings/jpeg-quality', { quality: Number(document.getElementById('jpegSlider').value) }, 'jpeg', document.getElementById('applyJpegBtn'));
+        }
+
+        let focusMarkerTimer;
+        const previewClient = Math.random().toString(36).slice(2) + Date.now().toString(36);
+        let previewEnabled = false;
+        let previewGeneration = 0;
+        let previewUrl = null;
+        let previewAbort = null;
+        let previewStartedAt = 0;
+
+        async function focusPreview(event) {
+            if (!previewEnabled) return;
+            if (!autoFocusEnabled || focusLocked) {
+                showMessage(focusLocked ? 'Unlock focus before choosing a focus point.' : 'Switch to auto focus to choose a focus point.', false);
+                return;
+            }
+            const rect = event.currentTarget.getBoundingClientRect();
+            const marker = document.getElementById('focusMarker');
+            const frame = marker.parentElement.getBoundingClientRect();
+            marker.style.left = `${event.clientX - frame.left}px`;
+            marker.style.top = `${event.clientY - frame.top}px`;
+            marker.hidden = false;
+            clearTimeout(focusMarkerTimer);
+            focusMarkerTimer = setTimeout(() => { marker.hidden = true; }, 1200);
+            try {
+                const response = await fetch('/api/settings/focus-point', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ x: (event.clientX - rect.left) / rect.width, y: (event.clientY - rect.top) / rect.height })
+                });
+                const data = await response.json();
+                if (!response.ok || !data.success) showMessage(data.message || 'Failed to focus', false);
+            } catch (e) { showMessage('Failed to focus: ' + e.message, false); }
+        }
+
+        function togglePreview() {
+            if (previewEnabled) { stopPreview(); return; }
+            previewEnabled = true;
+            previewStartedAt = Date.now();
+            const generation = ++previewGeneration;
+            const button = document.getElementById('previewBtn');
+            button.textContent = 'Hide preview';
+            button.setAttribute('aria-pressed', 'true');
+            document.getElementById('previewImage').hidden = false;
+            pollPreview(generation);
+        }
+
+        function stopPreview() {
+            previewEnabled = false;
+            previewGeneration++;
+            if (previewAbort) previewAbort.abort();
+            fetch('/api/camera/preview/stop?client=' + previewClient, { method: 'POST', keepalive: true }).catch(() => {});
+            const button = document.getElementById('previewBtn');
+            button.textContent = 'Show preview';
+            button.setAttribute('aria-pressed', 'false');
+            const image = document.getElementById('previewImage');
+            image.hidden = true;
+            document.getElementById('focusMarker').hidden = true;
+            image.removeAttribute('src');
+            if (previewUrl) URL.revokeObjectURL(previewUrl);
+            previewUrl = null;
+        }
+
+        window.addEventListener('pagehide', () => { if (previewEnabled) stopPreview(); });
+
+        async function pollPreview(generation) {
+            if (!previewEnabled || generation !== previewGeneration) return;
+            previewAbort = new AbortController();
+            const startedAt = performance.now();
+            try {
+                const response = await fetch('/api/camera/preview?client=' + previewClient, { cache: 'no-store', signal: previewAbort.signal });
+                if (response.ok && response.status !== 204) {
+                    const blob = await response.blob();
+                    if (!previewEnabled || generation !== previewGeneration) return;
+                    const url = URL.createObjectURL(blob);
+                    document.getElementById('previewImage').src = url;
+                    document.getElementById('previewNote').textContent = 'Click the preview to focus when auto focus is on and focus is unlocked.';
+                    if (previewUrl) URL.revokeObjectURL(previewUrl);
+                    previewUrl = url;
+                } else if (Date.now() - previewStartedAt > 8000) {
+                    document.getElementById('previewNote').textContent = 'Waiting for preview frames; this device may not support decoding this stream.';
+                }
+            } catch (e) {
+                if (e.name !== 'AbortError') console.error('Preview failed:', e);
+            }
+            if (previewEnabled && generation === previewGeneration) setTimeout(() => pollPreview(generation), Math.max(0, 100 - (performance.now() - startedAt)));
+        }
+
+        let autoFocusEnabled = true;
+        let focusModeRequestInFlight = false;
+        let focusLockRequestInFlight = false;
+        let focusLocked = false;
+        async function toggleFocusLock() {
+            focusLockRequestInFlight = true;
+            document.getElementById('focusLockBtn').disabled = true;
+            try {
+                const response = await fetch('/api/settings/focus-lock', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ enabled: !focusLocked })
+                });
+                const data = await response.json();
+                if (!response.ok || !data.success) showMessage(data.message || 'Failed to change focus lock', false);
+            } catch (e) { showMessage('Failed to change focus lock: ' + e.message, false); }
+            finally { focusLockRequestInFlight = false; setTimeout(checkCameraSettings, 250); }
+        }
+        let focusRequestInFlight = false;
+        let pendingFocus = null;
+
+        async function toggleFocusMode() {
+            focusModeRequestInFlight = true;
+            document.getElementById('focusModeBtn').disabled = true;
+            try {
+                const response = await fetch('/api/settings/auto-focus', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ enabled: !autoFocusEnabled })
+                });
+                const data = await response.json();
+                if (!response.ok || !data.success) showMessage(data.message || 'Failed to change focus mode', false);
+            } catch (e) { showMessage('Failed to change focus mode: ' + e.message, false); }
+            finally { focusModeRequestInFlight = false; checkCameraSettings(); }
+        }
+
+        function setFocus(value) {
+            editingSettings.add('focus');
+            pendingFocus = 100 - Number(value);
+            if (!focusRequestInFlight) sendPendingFocus();
+        }
+
+        async function sendPendingFocus() {
+            focusRequestInFlight = true;
+            while (pendingFocus !== null) {
+                const focus = pendingFocus;
+                pendingFocus = null;
+                try {
+                    const response = await fetch('/api/settings/focus', {
+                        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ focus })
+                    });
+                    const data = await response.json();
+                    if (!response.ok || !data.success) showMessage(data.message || 'Failed to set focus', false);
+                } catch (e) { showMessage('Failed to set focus: ' + e.message, false); }
+            }
+            focusRequestInFlight = false;
         }
 
         let exposureStep = 0;

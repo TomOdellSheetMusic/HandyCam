@@ -69,6 +69,11 @@ class StreamService : LifecycleService() {
     private data class TimedFrame(val data: ByteArray, val ptsUs: Long, val keyFrame: Boolean = false)
 
     private val frameQueue = LinkedBlockingQueue<TimedFrame>(16)
+    private val thumbnailDecoder = EncodedPreviewDecoder { bytes, width, height ->
+        streamStateHolder.offerPreviewJpeg(bytes, width, height)
+    }
+    private var focusRegion: android.hardware.camera2.params.MeteringRectangle? = null
+    private var focusPointGeneration = 0
     private var encoderDroppedFrames = 0
     private var serverThread: Thread? = null
     private var running = false
@@ -234,6 +239,10 @@ class StreamService : LifecycleService() {
                 jpegQuality = intent.getIntExtra("jpegQuality", 85)
                 targetFps = intent.getIntExtra("targetFps", 60)
                 useAvc = intent.getBooleanExtra("useAvc", true)
+                if (!useAvc) {
+                    streamStateHolder.setFocusLocked(false)
+                    streamStateHolder.setAutoFocus(true)
+                }
                 useHevc = useAvc && intent.getBooleanExtra("useHevc", false)
                 setInitialLensZoom(selectedCamera, useAvc)
                 val ab = intent.getIntExtra("avcBitrate", -1)
@@ -336,6 +345,12 @@ class StreamService : LifecycleService() {
                 Log.i(TAG, "Received preview surface update: $surfaceToken")
                 handlePreviewSurfaceUpdate(surfaceToken)
             }
+            StreamActions.SET_FOCUS_POINT -> {
+                setCamera2FocusPoint(intent.getFloatExtra("x", 0.5f), intent.getFloatExtra("y", 0.5f))
+            }
+            StreamActions.SET_FOCUS_LOCK -> {
+                setFocusLock(intent.getBooleanExtra("enabled", false))
+            }
             StreamActions.STOP -> {
                 cameraBeforeSwitch = null
                 streamStateHolder.setCameraSwitchStatus("")
@@ -420,7 +435,7 @@ class StreamService : LifecycleService() {
      * and re-applies all current control state from [streamStateHolder].
      * Must be called on the [cameraHandler] thread.
      */
-    private fun buildCamera2Request(cam: CameraDevice): CaptureRequest? {
+    private fun buildCamera2Request(cam: CameraDevice, afTrigger: Int? = null): CaptureRequest? {
         if (sessionSurfaces.isEmpty()) return null
         return try {
             val b = cam.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
@@ -440,11 +455,20 @@ class StreamService : LifecycleService() {
             try { b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, ev) } catch (_: Exception) {}
 
             // Focus lock
-            val afMode = if (streamStateHolder.autoFocus.value)
-                CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
-            else
-                CaptureRequest.CONTROL_AF_MODE_OFF
+            val afMode = when {
+                !streamStateHolder.autoFocus.value -> CaptureRequest.CONTROL_AF_MODE_OFF
+                focusRegion != null -> CaptureRequest.CONTROL_AF_MODE_AUTO
+                else -> CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
+            }
             try { b.set(CaptureRequest.CONTROL_AF_MODE, afMode) } catch (_: Exception) {}
+            if (!streamStateHolder.autoFocus.value) {
+                val chars = cameraManager?.getCameraCharacteristics(PhysicalLens.parse(selectedCamera)?.second ?: cam.id)
+                val minimumDistance = chars?.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
+                b.set(CaptureRequest.LENS_FOCUS_DISTANCE, minimumDistance * streamStateHolder.focus.value / 100f)
+            }
+
+            focusRegion?.let { b.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(it)) }
+            if (afTrigger != null) b.set(CaptureRequest.CONTROL_AF_TRIGGER, afTrigger)
 
             // Zoom
             val zoom = streamStateHolder.zoom.value
@@ -537,39 +561,102 @@ class StreamService : LifecycleService() {
         }
     }
 
-    // Apply manual focus (best-effort: Camera2 LENS_FOCUS_DISTANCE)
     private fun applyFocus(value: Int) {
-        try {
-            if (!useAvc) {
-                Log.i(TAG, "Manual focus requested ($value) but CameraX manual focus not supported; ignoring")
-            } else {
-                // Focus distance is applied separately since it changes AF mode
-                cameraHandler?.post {
-                    val cam = cameraDevice ?: return@post
-                    val session = captureSession ?: return@post
-                    val req = buildCamera2Request(cam) ?: return@post
-                    // Re-build with manual focus override — use a fresh builder from the same surfaces
-                    try {
-                        val b = cam.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
-                        sessionSurfaces.forEach { b.addTarget(it) }
-                        b.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
-                        val fd = if (value <= 0) 0.0f else (1.0f.coerceAtMost(value / 100.0f))
-                        b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
-                        b.set(CaptureRequest.LENS_FOCUS_DISTANCE, fd)
-                        highFrameRateRange(cam.id)?.let { b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it) }
-                        submitRepeating(session, b.build())
-                        Log.i(TAG, "Applied focus via Camera2: slider=$value -> distance=$fd")
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Failed to apply focus on Camera2", e)
-                    }
+        if (useAvc && !streamStateHolder.autoFocus.value) updateCamera2Request()
+    }
+
+    private fun setCamera2FocusPoint(x: Float, y: Float) {
+        cameraHandler?.post {
+            val cam = cameraDevice ?: return@post
+            val session = captureSession ?: return@post
+            if (!running || !useAvc || !streamStateHolder.autoFocus.value || streamStateHolder.focusLocked.value) return@post
+            try {
+                val chars = cameraManager?.getCameraCharacteristics(cam.id) ?: return@post
+                if ((chars.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0) <= 0 ||
+                    chars.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)?.contains(CaptureRequest.CONTROL_AF_MODE_AUTO) != true) {
+                    Log.w(TAG, "Camera does not support focus regions with AF_MODE_AUTO")
+                    return@post
                 }
+                val sensor = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return@post
+                val current = buildCamera2Request(cam) ?: return@post
+                val crop = current.get(CaptureRequest.SCALER_CROP_REGION) ?: Rect(sensor)
+                // Zoom ratio requests use the full active array as their coordinate system.
+                val aspect = encoderWidth.toFloat() / encoderHeight.coerceAtLeast(1)
+                val cropAspect = crop.width().toFloat() / crop.height().coerceAtLeast(1)
+                if (cropAspect > aspect) {
+                    val w = (crop.height() * aspect).toInt()
+                    crop.left += (crop.width() - w) / 2; crop.right = crop.left + w
+                } else {
+                    val h = (crop.width() / aspect).toInt()
+                    crop.top += (crop.height() - h) / 2; crop.bottom = crop.top + h
+                }
+                val cx = (crop.left + x.coerceIn(0f, 1f) * crop.width()).toInt()
+                val cy = (crop.top + y.coerceIn(0f, 1f) * crop.height()).toInt()
+                val rw = (crop.width() / 8).coerceAtLeast(2)
+                val rh = (crop.height() / 8).coerceAtLeast(2)
+                val left = (cx - rw / 2).coerceIn(crop.left, crop.right - rw)
+                val top = (cy - rh / 2).coerceIn(crop.top, crop.bottom - rh)
+                val cancel = buildCamera2Request(cam, CaptureRequest.CONTROL_AF_TRIGGER_CANCEL) ?: return@post
+                if (session is android.hardware.camera2.CameraConstrainedHighSpeedCaptureSession)
+                    session.captureBurst(session.createHighSpeedRequestList(cancel), null, cameraHandler)
+                else session.capture(cancel, null, cameraHandler)
+                focusRegion = android.hardware.camera2.params.MeteringRectangle(left, top, rw, rh, 1000)
+                val repeating = buildCamera2Request(cam) ?: return@post
+                submitRepeating(session, repeating)
+                val request = buildCamera2Request(cam, CaptureRequest.CONTROL_AF_TRIGGER_START) ?: return@post
+                if (session is android.hardware.camera2.CameraConstrainedHighSpeedCaptureSession)
+                    session.captureBurst(session.createHighSpeedRequestList(request), null, cameraHandler)
+                else session.capture(request, null, cameraHandler)
+                Log.i(TAG, "Focus requested at ($x, $y), region=$focusRegion")
+                val generation = ++focusPointGeneration
+                cameraHandler?.postDelayed({
+                    if (generation == focusPointGeneration && !streamStateHolder.focusLocked.value) {
+                        val cancel = cameraDevice?.let { buildCamera2Request(it, CaptureRequest.CONTROL_AF_TRIGGER_CANCEL) }
+                        try {
+                            if (cancel != null && captureSession === session) {
+                                if (session is android.hardware.camera2.CameraConstrainedHighSpeedCaptureSession)
+                                    session.captureBurst(session.createHighSpeedRequestList(cancel), null, cameraHandler)
+                                else session.capture(cancel, null, cameraHandler)
+                            }
+                        } catch (e: Exception) { Log.w(TAG, "Could not resume autofocus", e) }
+                        focusRegion = null
+                        updateCamera2Request()
+                    }
+                }, 3000)
+            } catch (e: Exception) { Log.e(TAG, "Could not focus at point", e) }
+        }
+    }
+
+    private fun setFocusLock(locked: Boolean) {
+        cameraHandler?.post {
+            val cam = cameraDevice ?: return@post
+            val session = captureSession ?: return@post
+            if (!streamStateHolder.autoFocus.value || !running || !useAvc) return@post
+            try {
+                val trigger = if (locked) CaptureRequest.CONTROL_AF_TRIGGER_START else CaptureRequest.CONTROL_AF_TRIGGER_CANCEL
+                val request = buildCamera2Request(cam, trigger) ?: return@post
+                if (session is android.hardware.camera2.CameraConstrainedHighSpeedCaptureSession) {
+                    session.captureBurst(session.createHighSpeedRequestList(request), null, cameraHandler)
+                } else {
+                    session.capture(request, null, cameraHandler)
+                }
+                streamStateHolder.setFocusLocked(locked)
+                if (!locked && focusRegion != null) {
+                    focusRegion = null
+                    focusPointGeneration++
+                    updateCamera2Request()
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to change focus lock", e)
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "applyFocus error", e)
         }
     }
 
     private fun applyAutoFocus(enabled: Boolean) {
+        if (!enabled) {
+            focusRegion = null
+            focusPointGeneration++
+        }
         try {
             if (!useAvc) {
                 Log.i(TAG, "AutoFocus change requested for CameraX: $enabled (no-op)")
@@ -827,6 +914,11 @@ class StreamService : LifecycleService() {
     }
 
     private fun stopStreaming(keepStreamingState: Boolean = false) {
+        streamStateHolder.setFocusLocked(false)
+        focusRegion = null
+        focusPointGeneration++
+        streamStateHolder.clearPreview()
+        thumbnailDecoder.stop()
         running = false
         // stop screen capture if active
         stopScreenCapture()
@@ -1055,7 +1147,13 @@ class StreamService : LifecycleService() {
                                 Log.i(TAG, "Saved AVC config size=${outBytes.size}")
                             } else {
                                 val ptsUs = getStreamRelativeTimeUs()
-                                val frame = TimedFrame(outBytes, ptsUs, info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0)
+                                val keyFrame = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
+                                if (keyFrame && streamStateHolder.previewRequested()) {
+                                    avcConfig?.let { thumbnailDecoder.offer(outBytes, it, useHevc, encoderWidth, encoderHeight) }
+                                } else if (!streamStateHolder.previewRequested()) {
+                                    thumbnailDecoder.stop()
+                                }
+                                val frame = TimedFrame(outBytes, ptsUs, keyFrame)
                                 if (!frameQueue.offer(frame)) {
                                     // queue is full: drop the oldest frame to keep latest
                                     frameQueue.poll()
@@ -1133,6 +1231,7 @@ class StreamService : LifecycleService() {
                 // use configured jpegQuality, clamp to reasonable range
                 yuvImage.compressToJpeg(Rect(0, 0, width, height), jpegQuality.coerceIn(10, 100), baos)
                 val jpeg = baos.toByteArray()
+                streamStateHolder.offerPreviewJpeg(jpeg, width, height)
                 val ptsUs = getStreamRelativeTimeUs()
 
                 if (!frameQueue.offer(TimedFrame(jpeg, ptsUs))) {
@@ -1761,6 +1860,10 @@ class StreamService : LifecycleService() {
             streamStateHolder.setCameraSwitchStatus("")
             return
         }
+        streamStateHolder.setFocusLocked(false)
+        focusRegion = null
+        focusPointGeneration++
+        streamStateHolder.clearPreview()
         val maxFps = FrameRateCapabilities.maxStreamingFps(
             getSystemService(Context.CAMERA_SERVICE) as CameraManager,
             newCam, requestedWidth, requestedHeight, useAvc
