@@ -1,13 +1,13 @@
 buildscript {
     dependencies {
         // Keep AGP's related Bouncy Castle modules aligned on a current release.
-        classpath("org.bouncycastle:bcprov-jdk18on:1.86")
+        classpath("org.bouncycastle:bcprov-jdk18on:1.87")
         classpath("org.bouncycastle:bcpkix-jdk18on:1.87")
-        classpath("org.bouncycastle:bcutil-jdk18on:1.86")
+        classpath("org.bouncycastle:bcutil-jdk18on:1.87")
 
         // Security updates for transitive build-tool dependencies reported by Dependabot.
         constraints {
-            classpath("com.google.guava:guava:33.7.2-jre")
+            classpath("com.google.guava:guava:33.8.0-jre")
             classpath("org.bitbucket.b_c:jose4j:0.9.7")
             classpath("org.jdom:jdom2:2.0.6.1")
             classpath("org.apache.commons:commons-compress:1.28.0")
