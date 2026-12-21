@@ -18,7 +18,7 @@ hilt = "2.61"
 datastore = "1.1.7"
 coroutines = "1.11.0"
 navigation = "2.10.2"
-ktor = "3.6.2"
+ktor = "3.6.3"
 netty = "4.2.22.Final"
 
 [libraries]
