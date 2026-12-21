@@ -700,10 +700,10 @@ class StreamService : LifecycleService() {
         try {
             if (!useAvc) {
                 cameraStateHolder.cameraControl?.let {
-                    androidx.camera.camera2.interop.Camera2CameraControl.from(it).captureRequestOptions =
+                    androidx.camera.camera2.interop.Camera2CameraControl.from(it).setCaptureRequestOptions(
                         androidx.camera.camera2.interop.CaptureRequestOptions.Builder()
                             .setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, mode)
-                            .build()
+                            .build())
                 }
                 Log.i(TAG, "Applied WB via Camera2Interop: $mode")
             } else {
