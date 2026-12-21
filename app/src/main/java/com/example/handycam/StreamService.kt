@@ -511,6 +511,20 @@ class StreamService : LifecycleService() {
         }
     }
 
+    private fun startCamera2Session(camera: CameraDevice, session: CameraCaptureSession, targets: List<Surface>) {
+        captureSession = session
+        sessionSurfaces = targets.toList()
+        val request = buildCamera2Request(camera) ?: run {
+            val builder = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
+            sessionSurfaces.forEach { builder.addTarget(it) }
+            builder.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
+            builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+            highFrameRateRange(camera.id)?.let { builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it) }
+            builder.build()
+        }
+        submitRepeating(session, request)
+    }
+
     /** Posts a Camera2 repeating request update on the camera handler thread. */
     private fun updateCamera2Request() {
         cameraHandler?.post {
@@ -851,11 +865,7 @@ class StreamService : LifecycleService() {
 
                 val camera = cameraProvider.bindToLifecycle(this@StreamService, selector, *useCases.toTypedArray())
 
-                // Store camera control for preview activity
-                cameraStateHolder.cameraControl = camera.cameraControl
-                cameraStateHolder.cameraInfo = camera.cameraInfo
-                camera.cameraControl.setLinearZoom(streamStateHolder.zoom.value)
-                camera.cameraControl.enableTorch(streamStateHolder.torchEnabled.value)
+                restoreCameraXControls(camera)
 
                 Log.i(TAG, "Camera bound in service (MJPEG): $selectedCamera (physical: ${physicalCameraId ?: "auto"}) with ${useCases.size} use cases")
 
@@ -1654,18 +1664,8 @@ class StreamService : LifecycleService() {
 
                         val sessionCb = object : CameraCaptureSession.StateCallback() {
                             override fun onConfigured(session: CameraCaptureSession) {
-                                captureSession = session
-                                sessionSurfaces = targets.toList() // snapshot for safe request rebuilding
                                 try {
-                                    val request = buildCamera2Request(camera) ?: run {
-                                        val reqBuilder = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
-                                        targets.forEach { reqBuilder.addTarget(it) }
-                                        reqBuilder.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
-                                        reqBuilder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
-                                        reqBuilder.build()
-                                    }
-
-                                    submitRepeating(session, request)
+                                    startCamera2Session(camera, session, targets)
                                     Log.i(TAG, "Camera2 session configured with ${targets.size} targets")
                                     if (cameraBeforeSwitch != null) {
                                         streamStateHolder.setCamera(selectedCamera)
@@ -1944,9 +1944,7 @@ class StreamService : LifecycleService() {
                     if (useCases.isEmpty()) throw IllegalStateException("Camera use cases are not ready")
                     if (useCases.isNotEmpty()) {
                         val camera = provider.bindToLifecycle(this@StreamService, selector, *useCases.toTypedArray())
-                        cameraStateHolder.cameraControl = camera.cameraControl
-                        cameraStateHolder.cameraInfo = camera.cameraInfo
-                        try { cameraStateHolder.cameraControl?.setLinearZoom(streamStateHolder.zoom.value) } catch (_: Exception) {}
+                        restoreCameraXControls(camera)
                         streamStateHolder.setCamera(selectedCamera)
                         cameraBeforeSwitch = null
                         streamStateHolder.setCameraSwitchStatus("")
@@ -2094,16 +2092,8 @@ class StreamService : LifecycleService() {
             
             val sessionCb2 = object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(newSession: CameraCaptureSession) {
-                    captureSession = newSession
-                    sessionSurfaces = surfaces.toList()
                     try {
-                        val builder = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
-                        surfaces.forEach { builder.addTarget(it) }
-                        builder.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
-                        builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
-                        highFrameRateRange(camera.id)?.let { builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it) }
-                        
-                        submitRepeating(newSession, builder.build())
+                        startCamera2Session(camera, newSession, surfaces)
                         Log.i(TAG, "Camera2 session reconfigured with ${surfaces.size} surfaces")
                     } catch (e: Exception) {
                         Log.e(TAG, "Failed to start repeating request after reconfigure", e)
@@ -2132,6 +2122,16 @@ class StreamService : LifecycleService() {
         }
     }
     
+    private fun restoreCameraXControls(camera: androidx.camera.core.Camera) {
+        cameraStateHolder.cameraControl = camera.cameraControl
+        cameraStateHolder.cameraInfo = camera.cameraInfo
+        // Rebinding resets the camera without emitting new values from the control flows.
+        applyZoom(streamStateHolder.zoom.value)
+        applyExposure(streamStateHolder.exposure.value)
+        applyWhiteBalance(streamStateHolder.whiteBalance.value)
+        applyTorch(streamStateHolder.torchEnabled.value)
+    }
+
     private suspend fun rebindCameraXUseCases() {
         try {
             val provider = cameraProvider ?: return
@@ -2147,8 +2147,7 @@ class StreamService : LifecycleService() {
             
             if (useCases.isNotEmpty()) {
                 val camera = provider.bindToLifecycle(this@StreamService, selector, *useCases.toTypedArray())
-                cameraStateHolder.cameraControl = camera.cameraControl
-                cameraStateHolder.cameraInfo = camera.cameraInfo
+                restoreCameraXControls(camera)
                 Log.i(TAG, "CameraX rebound with ${useCases.size} use cases")
             }
         } catch (e: Exception) {

@@ -7,6 +7,10 @@ including an upgrade from the previous published build.
 - Connect and reconnect over Wi-Fi and USB; verify discovery and manual connection.
 - Exercise camera and screen capture, MJPEG and AVC, audio and video, and available lenses.
 - Check controls, preview, orientation, frame rate and resolution changes.
+- In both AVC and MJPEG, select a white balance preset, lower exposure and zoom in.
+  Lock and unlock the phone, then leave Preview and reopen it from the main menu.
+  After each step, verify the feed matches the displayed settings before touching
+  any controls or tapping to focus.
 - Stream with the screen off and app in the background, including an extended session;
   check audio/video synchronization, heat, and recovery after network interruptions.
 - Deny permissions, occupy the stream port, interrupt screen sharing, and confirm
