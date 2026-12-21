@@ -5,11 +5,14 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.handycam.data.model.AppSettings
+import com.example.handycam.data.model.Appearance
+import com.example.handycam.data.model.PreviewGesture
 import com.example.handycam.data.model.StreamConfig
+import com.example.handycam.data.model.ThemeMode
+import java.io.IOException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
-import java.io.IOException
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "handycam_prefs")
 
@@ -37,6 +40,12 @@ class PreferencesManager(private val context: Context) {
         val AVC_BITRATE = intPreferencesKey("avc_bitrate")
         val USE_SCREEN_CAPTURE = booleanPreferencesKey("use_screen_capture")
         val IS_STREAMING = booleanPreferencesKey("is_streaming")
+        val THEME = stringPreferencesKey("theme")
+        val DYNAMIC_COLORS = booleanPreferencesKey("dynamic_colors")
+        val DISABLED_GESTURES = stringSetPreferencesKey("disabled_preview_gestures")
+        val KEEP_SCREEN_ON = booleanPreferencesKey("preview_keep_screen_on")
+        val GRID_SIZE = intPreferencesKey("preview_grid_size")
+        val GRID_ENABLED = booleanPreferencesKey("preview_grid_enabled")
         val PREVIEW_FILL_SCREEN = booleanPreferencesKey("preview_fill_screen")
         val HTTPS_RUNNING = booleanPreferencesKey("https_running")
     }
@@ -74,6 +83,50 @@ class PreferencesManager(private val context: Context) {
                 useHevc = preferences[PreferenceKeys.USE_HEVC] ?: false
             )
         }
+
+    val appearanceFlow = preferencesFlow.map { prefs ->
+        Appearance(
+            theme = ThemeMode.entries.firstOrNull { it.name == prefs[PreferenceKeys.THEME] } ?: ThemeMode.SYSTEM,
+            dynamicColors = prefs[PreferenceKeys.DYNAMIC_COLORS] ?: true
+        )
+    }
+
+    suspend fun updateTheme(theme: ThemeMode) {
+        dataStore.edit { it[PreferenceKeys.THEME] = theme.name }
+    }
+
+    suspend fun updateDynamicColors(enabled: Boolean) {
+        dataStore.edit { it[PreferenceKeys.DYNAMIC_COLORS] = enabled }
+    }
+
+    val previewGesturesFlow: Flow<Set<PreviewGesture>> = preferencesFlow.map { prefs ->
+        val disabled = prefs[PreferenceKeys.DISABLED_GESTURES].orEmpty()
+        PreviewGesture.entries.filterTo(mutableSetOf()) { it.name !in disabled }
+    }
+
+    suspend fun updatePreviewGesture(gesture: PreviewGesture, enabled: Boolean) {
+        dataStore.edit { prefs ->
+            val disabled = prefs[PreferenceKeys.DISABLED_GESTURES].orEmpty()
+            prefs[PreferenceKeys.DISABLED_GESTURES] = if (enabled) disabled - gesture.name else disabled + gesture.name
+        }
+    }
+
+    val keepScreenOnFlow = preferencesFlow.map { it[PreferenceKeys.KEEP_SCREEN_ON] ?: true }
+    val gridSizeFlow = preferencesFlow.map { it[PreferenceKeys.GRID_SIZE]?.takeIf { n -> n in 2..4 } ?: 3 }
+    val gridEnabledFlow = preferencesFlow.map { it[PreferenceKeys.GRID_ENABLED] ?: false }
+
+    suspend fun updateKeepScreenOn(enabled: Boolean) {
+        dataStore.edit { it[PreferenceKeys.KEEP_SCREEN_ON] = enabled }
+    }
+
+    suspend fun updateGridSize(size: Int) {
+        require(size in 2..4)
+        dataStore.edit { it[PreferenceKeys.GRID_SIZE] = size }
+    }
+
+    suspend fun updateGridEnabled(enabled: Boolean) {
+        dataStore.edit { it[PreferenceKeys.GRID_ENABLED] = enabled }
+    }
 
     val previewFillScreenFlow: Flow<Boolean> = preferencesFlow.map { it[PreferenceKeys.PREVIEW_FILL_SCREEN] ?: true }
 

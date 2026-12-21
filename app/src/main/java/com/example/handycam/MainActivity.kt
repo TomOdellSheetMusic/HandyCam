@@ -8,14 +8,18 @@ import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.core.view.WindowCompat
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.example.handycam.data.model.ThemeMode
 import com.example.handycam.presentation.cameracontrol.CameraControlScreen
 import com.example.handycam.presentation.cameracontrol.CameraControlViewModel
 import com.example.handycam.presentation.main.MainScreen
@@ -39,14 +43,30 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        // The app draws its own themed surface behind the three-button navigation bar.
+        window.isNavigationBarContrastEnforced = false
         requestRequiredPermissions()
         setContent {
-            HandyCamTheme {
+            val appearance by mainViewModel.appearance.collectAsState()
+            val dark = when (appearance.theme) {
+                ThemeMode.SYSTEM -> isSystemInDarkTheme()
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK -> true
+            }
+            SideEffect {
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+            }
+            HandyCamTheme(darkTheme = dark, dynamicColor = appearance.dynamicColors) {
                 val navController = rememberNavController()
                 NavHost(navController = navController, startDestination = "main") {
                     composable("main") {
                         MainScreen(
                             viewModel = mainViewModel,
+                            cameraControlViewModel = cameraControlViewModel,
                             onNavigateToCameraControl = { navController.navigate("camera_control") }
                         )
                     }

@@ -154,9 +154,6 @@ class StreamStateHolder @Inject constructor() {
     private val _zoomLocked = MutableStateFlow(false)
     val zoomLocked: StateFlow<Boolean> = _zoomLocked.asStateFlow()
 
-    private val _gridEnabled = MutableStateFlow(false)
-    val gridEnabled: StateFlow<Boolean> = _gridEnabled.asStateFlow()
-
     // Setters
     fun setStreaming(value: Boolean) { _isStreaming.value = value }
     fun setHttpsRunning(value: Boolean) { _httpsRunning.value = value }
@@ -188,5 +185,4 @@ class StreamStateHolder @Inject constructor() {
     fun setShutterSpeedNs(value: Long) { _shutterSpeedNs.value = value.coerceAtLeast(0L) }
     fun setShutterLocked(value: Boolean) { _shutterLocked.value = value }
     fun setZoomLocked(value: Boolean) { _zoomLocked.value = value }
-    fun setGridEnabled(value: Boolean) { _gridEnabled.value = value }
 }

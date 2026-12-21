@@ -5,18 +5,19 @@ import android.content.Intent
 import androidx.camera.core.Preview
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.handycam.StreamService
 import com.example.handycam.StreamActions
+import com.example.handycam.StreamService
 import com.example.handycam.data.model.CameraInfo
+import com.example.handycam.data.model.PreviewGesture
 import com.example.handycam.data.preferences.PreferencesManager
 import com.example.handycam.data.repository.CameraRepository
 import com.example.handycam.service.CameraStateHolder
 import com.example.handycam.service.StreamStateHolder
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import javax.inject.Inject
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 @HiltViewModel
 class CameraControlViewModel @Inject constructor(
@@ -43,7 +44,14 @@ class CameraControlViewModel @Inject constructor(
     val shutterSpeedNs: StateFlow<Long> = streamStateHolder.shutterSpeedNs
     val shutterLocked: StateFlow<Boolean> = streamStateHolder.shutterLocked
     val zoomLocked: StateFlow<Boolean> = streamStateHolder.zoomLocked
-    val gridEnabled: StateFlow<Boolean> = streamStateHolder.gridEnabled
+    val previewGestures = preferences.previewGesturesFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, PreviewGesture.entries.toSet())
+    val keepScreenOn = preferences.keepScreenOnFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+    val gridSize = preferences.gridSizeFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 3)
+    val gridEnabled = preferences.gridEnabledFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
     val previewFillScreen: StateFlow<Boolean> = preferences.previewFillScreenFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, true)
     val useAvc: StateFlow<Boolean> = streamStateHolder.useAvc
@@ -125,8 +133,20 @@ class CameraControlViewModel @Inject constructor(
         streamStateHolder.setZoomLocked(locked)
     }
 
+    fun setPreviewGesture(gesture: PreviewGesture, enabled: Boolean) {
+        viewModelScope.launch { preferences.updatePreviewGesture(gesture, enabled) }
+    }
+
+    fun setKeepScreenOn(enabled: Boolean) {
+        viewModelScope.launch { preferences.updateKeepScreenOn(enabled) }
+    }
+
+    fun setGridSize(size: Int) {
+        viewModelScope.launch { preferences.updateGridSize(size) }
+    }
+
     fun setGridEnabled(enabled: Boolean) {
-        streamStateHolder.setGridEnabled(enabled)
+        viewModelScope.launch { preferences.updateGridEnabled(enabled) }
     }
 
     fun setPreviewFillScreen(fillScreen: Boolean) {

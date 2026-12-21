@@ -8,24 +8,26 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.handycam.KtorHttpServerService
-import com.example.handycam.StreamService
-import com.example.handycam.StreamActions
 import com.example.handycam.HttpServerActions
+import com.example.handycam.KtorHttpServerService
+import com.example.handycam.StreamActions
+import com.example.handycam.StreamService
+import com.example.handycam.data.model.Appearance
 import com.example.handycam.data.model.CameraInfo
 import com.example.handycam.data.model.StreamConfig
+import com.example.handycam.data.model.ThemeMode
 import com.example.handycam.data.preferences.PreferencesManager
 import com.example.handycam.data.repository.CameraRepository
 import com.example.handycam.service.StreamStateHolder
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.flow.*
-import kotlinx.coroutines.launch
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import javax.inject.Inject
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.launch
 
 @HiltViewModel
 class MainViewModel @Inject constructor(
@@ -34,6 +36,17 @@ class MainViewModel @Inject constructor(
     private val preferences: PreferencesManager,
     private val cameraRepository: CameraRepository,
 ) : ViewModel() {
+
+    val appearance = preferences.appearanceFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, Appearance())
+
+    fun setTheme(theme: ThemeMode) {
+        viewModelScope.launch { preferences.updateTheme(theme) }
+    }
+
+    fun setDynamicColors(enabled: Boolean) {
+        viewModelScope.launch { preferences.updateDynamicColors(enabled) }
+    }
 
     val isStreaming: StateFlow<Boolean> = streamStateHolder.isStreaming
     val httpsRunning: StateFlow<Boolean> = streamStateHolder.httpsRunning

@@ -20,36 +20,36 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.requiredSize
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.FlashOff
-import androidx.compose.material.icons.filled.FlashOn
-import androidx.compose.material.icons.filled.ColorLens
-import androidx.compose.material.icons.filled.CenterFocusStrong
-import androidx.compose.material.icons.filled.CenterFocusWeak
-import androidx.compose.material.icons.filled.GridOn
-import androidx.compose.material.icons.filled.Exposure
-import androidx.compose.material.icons.filled.ZoomIn
-import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.CenterFocusWeak
+import androidx.compose.material.icons.filled.ColorLens
+import androidx.compose.material.icons.filled.Exposure
+import androidx.compose.material.icons.filled.FlashOff
+import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -70,17 +70,17 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
@@ -89,9 +89,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import kotlinx.coroutines.delay
+import com.example.handycam.data.model.PreviewGesture
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 @Composable
 fun CameraControlScreen(
@@ -109,6 +110,8 @@ fun CameraControlScreen(
     val whiteBalance by viewModel.whiteBalance.collectAsState()
     val whiteBalanceLocked by viewModel.whiteBalanceLocked.collectAsState()
     val zoomLocked by viewModel.zoomLocked.collectAsState()
+    val gestures by viewModel.previewGestures.collectAsState()
+    val keepScreenOn by viewModel.keepScreenOn.collectAsState()
     val gridEnabled by viewModel.gridEnabled.collectAsState()
     val previewFillScreen by viewModel.previewFillScreen.collectAsState()
     val cameras by viewModel.availableCameras.collectAsState()
@@ -193,20 +196,21 @@ fun CameraControlScreen(
         else -> 0
     }
 
+    DisposableEffect(view, keepScreenOn) {
+        val previousKeepScreenOn = view.keepScreenOn
+        view.keepScreenOn = keepScreenOn
+        onDispose { view.keepScreenOn = previousKeepScreenOn }
+    }
+
     DisposableEffect(view) {
         val window = (view.context as Activity).window
         val controller = WindowCompat.getInsetsController(window, view)
         val previousBehavior = controller.systemBarsBehavior
-        val previousKeepScreenOn = view.keepScreenOn
-        view.keepScreenOn = true
-        WindowCompat.setDecorFitsSystemWindows(window, false)
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(WindowInsetsCompat.Type.systemBars())
         onDispose {
-            view.keepScreenOn = previousKeepScreenOn
             controller.show(WindowInsetsCompat.Type.systemBars())
             controller.systemBarsBehavior = previousBehavior
-            WindowCompat.setDecorFitsSystemWindows(window, true)
         }
     }
 
@@ -279,12 +283,13 @@ fun CameraControlScreen(
         }
 
         if (gridEnabled) {
+            val gridSize by viewModel.gridSize.collectAsState()
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val thirdWidth = size.width / 3f
-                val thirdHeight = size.height / 3f
-                for (i in 1..2) {
-                    drawLine(Color.White.copy(alpha = 0.38f), Offset(thirdWidth * i, 0f), Offset(thirdWidth * i, size.height), 1.5f)
-                    drawLine(Color.White.copy(alpha = 0.38f), Offset(0f, thirdHeight * i), Offset(size.width, thirdHeight * i), 1.5f)
+                val cellWidth = size.width / gridSize
+                val cellHeight = size.height / gridSize
+                for (i in 1 until gridSize) {
+                    drawLine(Color.White.copy(alpha = 0.38f), Offset(cellWidth * i, 0f), Offset(cellWidth * i, size.height), 1.5f)
+                    drawLine(Color.White.copy(alpha = 0.38f), Offset(0f, cellHeight * i), Offset(size.width, cellHeight * i), 1.5f)
                 }
             }
         }
@@ -292,15 +297,19 @@ fun CameraControlScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(previewFillScreen, useAvc, encoderWidth, encoderHeight, sensorOrientation, displayRotation, frontFacing, autoFocus, autoExposure, zoomLockedUi, avcExposureMin, avcExposureMax) {
+                .pointerInput(gestures, previewFillScreen, useAvc, encoderWidth, encoderHeight, sensorOrientation, displayRotation, frontFacing, autoFocus, autoExposure, zoomLockedUi, avcExposureMin, avcExposureMax) {
                     awaitPointerEventScope {
                         var lastSpan = 0f
+                        var multiTouch = false
                         while (true) {
                             val event = awaitPointerEvent()
                             val pointers = event.changes.filter { it.pressed }
 
-                            if (pointers.size == 2) {
-                                if (!zoomLockedUi) {
+                            // Ignore the remaining finger after a pinch until all fingers lift.
+                            if (pointers.size >= 2) multiTouch = true
+                            if (multiTouch) {
+                                if (pointers.isEmpty()) multiTouch = false
+                                if (pointers.size == 2 && !zoomLockedUi && PreviewGesture.PINCH_ZOOM in gestures) {
                                     val p0 = pointers[0].position
                                     val p1 = pointers[1].position
                                     val span = (p0 - p1).getDistance()
@@ -312,6 +321,8 @@ fun CameraControlScreen(
                                     lastSpan = span
                                     pointers.forEach { it.consume() }
                                     showZoomLabel = true
+                                } else {
+                                    lastSpan = 0f
                                 }
                             } else {
                                 lastSpan = 0f
@@ -326,8 +337,9 @@ fun CameraControlScreen(
 
                                     change.pressed && change.previousPressed -> {
                                         val dy = dragStartY - change.position.y
-                                        if (autoExposure && kotlin.math.abs(dy) > 40) {
+                                        if (kotlin.math.abs(dy) > 40) {
                                             isDragging = true
+                                            if (!autoExposure || PreviewGesture.SWIPE_EXPOSURE !in gestures) continue
                                             val range = viewModel.cameraStateHolder.cameraInfo
                                                 ?.exposureState?.exposureCompensationRange
                                             val minEv = range?.lower ?: avcExposureMin
@@ -345,7 +357,7 @@ fun CameraControlScreen(
 
                                     !change.pressed && change.previousPressed -> {
                                         if (!isDragging) {
-                                            if (autoFocus) {
+                                            if (autoFocus && PreviewGesture.TAP_FOCUS in gestures) {
                                                 if (useAvc) {
                                                     val (previewWidth, previewHeight) = PreviewGeometry.calculate(
                                                         size.width.toFloat(), size.height.toFloat(), encoderWidth, encoderHeight,
