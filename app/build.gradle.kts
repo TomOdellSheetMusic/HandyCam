@@ -142,6 +142,12 @@ configurations.matching {
 }
 
 dependencies {
+    constraints {
+        implementation("com.google.guava:guava:33.8.0-android") {
+            because("Avoid CVE-2026-102554 in transitive Android Guava dependencies")
+        }
+    }
+
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.activity.compose)
