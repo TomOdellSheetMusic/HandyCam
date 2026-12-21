@@ -14,12 +14,12 @@ lifecycleService = "2.9.4"
 lifecycleViewmodel = "2.9.4"
 activityKtx = "1.11.0"
 fragment = "1.8.9"
-hilt = "2.60.1"
+hilt = "2.61"
 datastore = "1.1.7"
 coroutines = "1.11.0"
 navigation = "2.9.5"
 ktor = "3.3.2"
-netty = "4.2.21.Final"
+netty = "4.2.22.Final"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
