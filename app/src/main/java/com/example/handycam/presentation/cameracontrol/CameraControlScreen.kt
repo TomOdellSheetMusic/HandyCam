@@ -197,10 +197,13 @@ fun CameraControlScreen(
         val window = (view.context as Activity).window
         val controller = WindowCompat.getInsetsController(window, view)
         val previousBehavior = controller.systemBarsBehavior
+        val previousKeepScreenOn = view.keepScreenOn
+        view.keepScreenOn = true
         WindowCompat.setDecorFitsSystemWindows(window, false)
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(WindowInsetsCompat.Type.systemBars())
         onDispose {
+            view.keepScreenOn = previousKeepScreenOn
             controller.show(WindowInsetsCompat.Type.systemBars())
             controller.systemBarsBehavior = previousBehavior
             WindowCompat.setDecorFitsSystemWindows(window, true)

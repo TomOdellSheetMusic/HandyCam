@@ -7,6 +7,9 @@ including an upgrade from the previous published build.
 - Connect and reconnect over Wi-Fi and USB; verify discovery and manual connection.
 - Exercise camera and screen capture, MJPEG and AVC, audio and video, and available lenses.
 - Check controls, preview, orientation, frame rate and resolution changes.
+- Set a short screen timeout and leave Preview untouched past it. Verify the screen
+  stays awake. With the stream still running, verify normal timeout resumes both
+  after leaving Preview for the main menu and after pressing Home from Preview.
 - In both AVC and MJPEG, select a white balance preset, lower exposure and zoom in.
   Lock and unlock the phone, then leave Preview and reopen it from the main menu.
   After each step, verify the feed matches the displayed settings before touching
