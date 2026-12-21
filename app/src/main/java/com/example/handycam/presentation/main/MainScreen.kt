@@ -297,12 +297,15 @@ fun MainScreen(
                 }
                 Text("Target: $fpsValue fps", style = MaterialTheme.typography.bodyMedium)
                 Slider(
-                    value = fpsValue.coerceIn(1, maxFps).toFloat(),
+                    state = remember(maxFps) {
+                        androidx.compose.material3.SliderState(trackRange = 1f..maxFps.toFloat())
+                    }.also {
+                        it.value = fpsValue.coerceIn(1, maxFps).toFloat()
+                    },
                     onValueChange = { value ->
                         val fps = value.roundToInt().coerceIn(1, maxFps)
                         if (fps != fpsValue) viewModel.updateFps(fps)
                     },
-                    valueRange = 1f..maxFps.toFloat(),
                     enabled = !isStreaming,
                     thumb = {
                         Box(Modifier.size(20.dp).background(

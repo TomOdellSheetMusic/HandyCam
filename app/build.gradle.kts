@@ -26,7 +26,7 @@ fun signingStoreFile(): File? {
 
 android {
     namespace = "com.example.handycam"
-    compileSdk = 36
+    compileSdk { version = release(37) { minorApiLevel = 1 } }
 
     defaultConfig {
         applicationId = "com.example.handycam"
@@ -169,6 +169,7 @@ dependencies {
     // Hilt for dependency injection
     implementation(libs.hilt.android)
     kapt(libs.hilt.compiler)
+    kapt("org.jetbrains.kotlin:kotlin-metadata-jvm:2.5.0")
     
     // DataStore for preferences
     implementation(libs.androidx.datastore.preferences)
@@ -187,7 +188,7 @@ dependencies {
     // Align Netty modules to a release containing the TLS and IP filter fixes.
     implementation(platform(libs.netty.bom))
     implementation(libs.ktor.server.core)
-    implementation(libs.ktor.server.netty)
+    implementation(libs.ktor.server.netty) { exclude(group = "io.netty", module = "netty-codec-native-quic") }
     implementation(libs.ktor.server.content.negotiation)
     implementation(libs.ktor.serialization.kotlinx.json)
     
