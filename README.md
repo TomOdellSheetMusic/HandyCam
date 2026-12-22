@@ -49,7 +49,7 @@ HDR requires Android 13 or newer, an HLG10-capable camera, and a compatible HEVC
 - Samsung S20 Android 12
 - Samsung A50 Android 11
 
-Please report and device incompatibilities in the [Discussions](https://github.com/TomOdellSheetMusic/HandyCam/discussions/52).
+Please report device compatibility in the [Discussions](https://github.com/TomOdellSheetMusic/HandyCam/discussions/52).
 
 ## ToDo
 - Remote Control Camera Focus
